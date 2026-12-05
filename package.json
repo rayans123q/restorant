@@ -1,0 +1,9 @@
+{
+  "name": "table-rewards",
+  "version": "1.0.0",
+  "description": "QR loyalty, ordering and card payments for restaurants",
+  "private": true,
+  "dependencies": {
+    "@supabase/supabase-js": "^2.45.4"
+  }
+}
