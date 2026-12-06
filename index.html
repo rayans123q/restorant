@@ -89,6 +89,19 @@
 <body>
 <div class="app">
 
+  <!-- 0. Scan table QR -->
+  <div class="screen" id="scanTable">
+    <div class="panel">
+      <div class="eyebrow">Start here</div>
+      <h1>Scan the QR code on your table</h1>
+      <p class="sub">Point your camera at the code, or type your table number.</p>
+      <video id="tcam" playsinline muted style="width:100%;border-radius:14px;background:#000;margin-top:12px;display:none"></video>
+      <button class="btn" id="tScan">Open camera</button>
+      <div class="field"><label>Table number</label><input id="tManual" inputmode="numeric" placeholder="e.g. 4"><div class="err" id="eTable"></div></div>
+      <button class="btn ghost" id="tGo">Continue</button>
+    </div>
+  </div>
+
   <!-- 1. Scan offer -->
   <div class="screen active" id="scan">
     <div class="panel">
@@ -226,6 +239,7 @@
   // ----- Start -----
   function start() {
     if (S.orderParam) return showOrderStatus(S.orderParam);
+    if (!params.get("table") && !S.customer) { show("scanTable"); return; }
     if (S.customer) return goMenu();
     show("scan");
   }
@@ -452,6 +466,43 @@
     } catch (e) { toast(e.message, false); }
     finally { btn.disabled = false; }
   };
+
+  function parseTable(value) {
+    const v = String(value || "").trim();
+    try { const u = new URL(v); const t = u.searchParams.get("table"); if (t) return t; } catch (e) {}
+    return /^\d{1,3}$/.test(v) ? v : null;
+  }
+  function goToTable(n) {
+    if (!n) { $("eTable").textContent = "Enter a table number, like 4."; $("eTable").classList.add("show"); return; }
+    window.location.href = "/?table=" + encodeURIComponent(n);
+  }
+  $("tGo").onclick = () => goToTable(parseTable($("tManual").value));
+  $("tManual").addEventListener("keydown", e => { if (e.key === "Enter") $("tGo").click(); });
+  let tStream = null, tScanning = false;
+  $("tScan").onclick = async () => {
+    if (tStream) { stopTableCam(); return; }
+    if (!("BarcodeDetector" in window) || !navigator.mediaDevices) { toast("Camera scanning isn't supported on this phone. Type your table number.", false); return; }
+    try {
+      tStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+      const v = $("tcam"); v.srcObject = tStream; v.style.display = "block"; await v.play();
+      $("tScan").textContent = "Stop camera"; tScanning = true; scanTableLoop();
+    } catch (e) { toast("Camera permission denied. Type your table number.", false); }
+  };
+  function stopTableCam() {
+    tScanning = false;
+    if (tStream) tStream.getTracks().forEach(t => t.stop());
+    tStream = null; $("tcam").style.display = "none"; $("tScan").textContent = "Open camera";
+  }
+  async function scanTableLoop() {
+    const detector = new BarcodeDetector({ formats: ["qr_code"] });
+    while (tScanning) {
+      try {
+        const codes = await detector.detect($("tcam"));
+        if (codes.length) { const n = parseTable(codes[0].rawValue); if (n) { stopTableCam(); goToTable(n); return; } }
+      } catch (e) {}
+      await new Promise(r => setTimeout(r, 300));
+    }
+  }
 
   start();
 </script>
