@@ -71,6 +71,8 @@
 </div>
 <div class="toast" id="toast"></div>
 
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+<canvas id="scanCanvas" style="display:none"></canvas>
 <script>
   const $ = id => document.getElementById(id);
   let PIN = sessionStorage.getItem("tr_pin") || "";
@@ -115,8 +117,8 @@
   let stream = null, scanning = false;
   $("btnScan").onclick = async () => {
     if (stream) { stopCam(); return; }
-    if (!("BarcodeDetector" in window) || !navigator.mediaDevices) {
-      toast("Camera scanning isn't supported here. Type the code instead.");
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      toast("Camera not available on this browser. Type the code instead.");
       return;
     }
     try {
@@ -134,19 +136,23 @@
     stream = null; $("cam").classList.remove("on"); $("btnScan").textContent = "Open camera";
   }
   async function scanLoop() {
-    const detector = new BarcodeDetector({ formats: ["qr_code"] });
+    const canvas = document.getElementById("scanCanvas");
+    const ctx = canvas.getContext("2d");
+    const v = $("cam");
     while (scanning) {
-      try {
-        const codes = await detector.detect($("cam"));
-        if (codes.length) {
-          const value = codes[0].rawValue.trim();
-          stopCam();
-          $("manual").value = value;
-          checkCode(value);
-          return;
-        }
-      } catch (e) { /* frame not ready */ }
-      await new Promise(r => setTimeout(r, 300));
+      await new Promise(r => setTimeout(r, 250));
+      if (!scanning || v.readyState < 2 || v.videoWidth === 0) continue;
+      canvas.width = v.videoWidth; canvas.height = v.videoHeight;
+      ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+      const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const result = jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" });
+      if (result) {
+        const value = result.data.trim();
+        stopCam();
+        $("manual").value = value;
+        checkCode(value);
+        return;
+      }
     }
   }
 
