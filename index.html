@@ -197,6 +197,8 @@
 <div class="cartbar hide" id="cartbar"><span id="cartCount">0 items</span><span id="cartSum">0</span></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js"></script>
+<canvas id="scanCanvas" style="display:none"></canvas>
 <script>
   const $ = id => document.getElementById(id);
   const params = new URLSearchParams(location.search);
@@ -271,8 +273,8 @@
   let tStream = null, tScanning = false;
   $("tScan").onclick = async () => {
     if (tStream) { stopTableCam(); return; }
-    if (!("BarcodeDetector" in window) || !navigator.mediaDevices) {
-      toast("Camera scanning isn't supported on this phone. Type your table number.", false); return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      toast("Camera not available on this browser. Type your table number.", false); return;
     }
     try {
       tStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
@@ -286,13 +288,20 @@
     tStream = null; $("tcam").classList.remove("on"); $("tScan").textContent = "Open camera";
   }
   async function scanTableLoop() {
-    const detector = new BarcodeDetector({ formats: ["qr_code"] });
+    const canvas = $("scanCanvas");
+    const ctx = canvas.getContext("2d");
+    const v = $("tcam");
     while (tScanning) {
-      try {
-        const codes = await detector.detect($("tcam"));
-        if (codes.length) { const n = parseTable(codes[0].rawValue); if (n) { stopTableCam(); goToTable(n); return; } }
-      } catch (e) {}
-      await new Promise(r => setTimeout(r, 300));
+      await new Promise(r => setTimeout(r, 250));
+      if (!tScanning || v.readyState < 2 || v.videoWidth === 0) continue;
+      canvas.width = v.videoWidth; canvas.height = v.videoHeight;
+      ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+      const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const result = jsQR(img.data, img.width, img.height, { inversionAttempts: "dontInvert" });
+      if (result) {
+        const n = parseTable(result.data);
+        if (n) { stopTableCam(); goToTable(n); return; }
+      }
     }
   }
 
