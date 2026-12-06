@@ -1,32 +1,49 @@
-// Runs every 5 minutes on Netlify. Sends queued SMS messages through Twilio.
+// Runs every 5 minutes on Netlify. Sends queued SMS messages through Africa's Talking.
 // Can also be opened in the browser to test: /.netlify/functions/send-messages
 const { schedule } = require("@netlify/functions");
 const { db, json } = require("./_lib");
 
 const BATCH = 20;
 
-async function sendSms(to, body) {
-  const sid = process.env.TWILIO_ACCOUNT_SID;
-  const token = process.env.TWILIO_AUTH_TOKEN;
-  const from = process.env.TWILIO_FROM; // a Twilio number, or an approved sender name
-  const form = new URLSearchParams({ To: to, From: from, Body: body });
+// Sandbox: messages are accepted but are NOT delivered to real phones.
+// Live: real SMS. Set AT_ENV=live in Netlify once the live account is funded.
+function baseUrl() {
+  return process.env.AT_ENV === "live"
+    ? "https://api.africastalking.com"
+    : "https://api.sandbox.africastalking.com";
+}
 
-  const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${sid}/Messages.json`, {
+async function sendSms(to, message) {
+  const username = process.env.AT_USERNAME; // "sandbox" for testing, your app name when live
+  const params = new URLSearchParams({ username, to, message });
+  if (process.env.AT_SENDER_ID) params.set("from", process.env.AT_SENDER_ID); // approved Uganda sender name
+
+  const res = await fetch(`${baseUrl()}/version1/messaging`, {
     method: "POST",
     headers: {
-      Authorization: "Basic " + Buffer.from(`${sid}:${token}`).toString("base64"),
+      apiKey: process.env.AT_API_KEY,
+      Accept: "application/json",
       "Content-Type": "application/x-www-form-urlencoded",
     },
-    body: form.toString(),
+    body: params.toString(),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.message || `Twilio error ${res.status}`);
-  return data.sid;
+  const r = data?.SMSMessageData?.Recipients?.[0];
+  if (!res.ok || !r || r.status !== "Success") {
+    throw new Error(r?.status || data?.SMSMessageData?.Message || `Africa's Talking error ${res.status}`);
+  }
+  return r.messageId;
 }
 
 const handler = async () => {
-  if (!process.env.TWILIO_ACCOUNT_SID || !process.env.TWILIO_AUTH_TOKEN || !process.env.TWILIO_FROM) {
-    return json(200, { ok: false, reason: "Twilio keys are not set yet" });
+  if (!process.env.AT_USERNAME || !process.env.AT_API_KEY) {
+    return json(200, { ok: false, reason: "Africa's Talking keys are not set yet" });
+  }
+
+  // Uganda daytime rule: send 08:00-19:59 local time (UTC+3)
+  const ugandaHour = new Date(Date.now() + 3 * 60 * 60 * 1000).getUTCHours();
+  if (ugandaHour < 8 || ugandaHour >= 20) {
+    return json(200, { ok: true, skipped: "outside daytime hours in Uganda (08:00-20:00)" });
   }
 
   const sb = db();
